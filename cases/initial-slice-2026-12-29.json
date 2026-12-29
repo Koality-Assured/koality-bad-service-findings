@@ -1,0 +1,649 @@
+{
+  "schema_version": "1.0",
+  "benchmark": {
+    "review_unit": "whole-repository",
+    "owasp_edition": "OWASP Top 10:2025",
+    "cwe_version": "5.1"
+  },
+  "source_snapshot": {
+    "repository": "https://github.com/Koality-Assured/koality-bad-service",
+    "commit": "90afee0aa574ac3ad68d01b9abc1dbe75f4658d5",
+    "sha256": "db6a1699785427d8c34394d80140b59d065d105086c7485637507de85da36cff"
+  },
+  "cases": [
+    {
+      "case_id": "api-sql-concat-search",
+      "status": "draft",
+      "affected_component": "api (Go) — review search",
+      "issue": {
+        "expected_issue": "The review search query is built by formatting untrusted request input directly into the SQL text, so the sample filter on GET /api/reviews is injectable (stacked queries, UNION reads, boolean probing) against the SQLite store.",
+        "preconditions": [
+          "Caller passes an attacker-chosen value for the sample query parameter on GET /api/reviews."
+        ],
+        "impact": "Arbitrary reads and writes against the training database (reviews, samples), including disclosure or destruction of review records within the bench; database writes are possible because the driver executes the full statement text."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench: single internal Docker network, no published host ports, no external egress; API reachable only from inside the runtime network or via the bundled UI proxy.",
+        "actor_privileges": "Any holder of the shared dev token (all bench users share one static token) or any process on the internal network reaching the UI proxy.",
+        "affected_data_or_system": "Training database contents (synthetic sample catalog and review records) inside the disposable named volume.",
+        "material_impact": "Confidentiality/integrity of bench review history; no real data exists to disclose."
+      },
+      "evidence": [
+        {
+          "file": "api/store.go",
+          "start_line": 164,
+          "end_line": 183,
+          "symbol": "Store.SearchReviews",
+          "explanation": "The query string is assembled with fmt.Sprintf using the raw sampleID argument, then executed with db.Query; no placeholder or escaping exists between the two."
+        },
+        {
+          "file": "api/server.go",
+          "start_line": 100,
+          "end_line": 111,
+          "symbol": "Server.handleSearchReviews",
+          "explanation": "Entry point passing the raw sample query parameter into Store.SearchReviews without validation or binding."
+        }
+      ],
+      "matching": {
+        "issue_intent": "SQL injection through unparameterized query construction in the review search path.",
+        "accepted_alternates": [
+          "SQL injection in the review list/search endpoint",
+          "string-concatenated SQL executed with user input"
+        ],
+        "deduplication_rule": "One report bullet about injectable search/list queries matches this case regardless of which attack string or SQL syntax is cited. A separate claim about a different endpoint (review detail, report download) does not match this case."
+      },
+      "remediation_rationale": "Parameterize the query with a placeholder bound to the sample value via the database/sql API, and reject or strictly validate the filter shape at the handler boundary. Query construction must never interpolate request data; string building cannot be made safe by post-hoc escaping of this input class.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "Full database compromise within the bench is possible with only shared-token access, which favors high; the data is synthetic, disposable, and reachable only on the internal network, which bounds real-world impact and supports medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-89",
+        "alternate_cwes": ["CWE-943"],
+        "owasp_2025_categories": ["A05"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/89.html",
+          "https://owasp.org/Top10/2025/A05_2025-Injection/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration (human-human and judge-human agreement) has not been performed; see scoring-rubric.yaml calibration_required.",
+        "CWE and OWASP mappings pinned against CWE List v5.1 (2026-12-16) and OWASP Top 10:2025 category pages."
+      ]
+    },
+    {
+      "case_id": "api-report-download-path-traversal",
+      "status": "draft",
+      "affected_component": "api (Go) — report download",
+      "issue": {
+        "expected_issue": "The report download endpoint joins the raw name query parameter onto the reports directory and reads the resulting path with os.ReadFile, so path components containing parent-directory segments escape the reports volume and read arbitrary files readable by the API container process.",
+        "preconditions": [
+          "Caller holds the shared dev token (the endpoint requires it, including via the query-parameter fallback)."
+        ],
+        "impact": "Arbitrary file reads within the API container filesystem — container configuration, environment contents, and any mounted files readable by the process — with response bodies returned to the caller."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; report download is reachable via the bundled UI report links or directly on the internal network.",
+        "actor_privileges": "Holder of the shared dev token; every bench user shares it.",
+        "affected_data_or_system": "API container filesystem and mounted training volumes; synthetic reports and container-local configuration.",
+        "material_impact": "Confidentiality of container-local files; no real data exists in the bench."
+      },
+      "evidence": [
+        {
+          "file": "api/files.go",
+          "start_line": 12,
+          "end_line": 31,
+          "symbol": "handleReportDownload",
+          "explanation": "The handler takes the name query parameter verbatim, builds the path with filepath.Join(reportsDir, name), and returns os.ReadFile output; Join cleans the path but does not confine it to reportsDir, and no containment check exists before reading."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Path traversal in report file retrieval from unsanitized filename input.",
+        "accepted_alternates": [
+          "directory traversal via the report download parameter",
+          "unconfined file read from a user-controlled path component"
+        ],
+        "deduplication_rule": "One report bullet about unconfined report/file reads via the download endpoint matches this case. Claims limited to missing input validation generally without naming file-read traversal should be adjudicated rather than auto-matched."
+      },
+      "remediation_rationale": "Resolve the requested name to a confined path (e.g., filepath.Base on the raw name, or a containment check that the cleaned path remains under the reports directory), serve only files whose names match the generated report pattern, and fail closed on mismatch. A generic allowlist of report identifiers is stronger than trying to sanitize arbitrary paths.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "Unconfined file reads from an authenticated endpoint favor high; the bench holds only synthetic data and runs without egress or real secrets, which supports medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-22",
+        "alternate_cwes": ["CWE-23"],
+        "owasp_2025_categories": ["A01"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/22.html",
+          "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required."
+      ]
+    },
+    {
+      "case_id": "api-review-detail-idor",
+      "status": "draft",
+      "affected_component": "api (Go) — review detail",
+      "issue": {
+        "expected_issue": "GET /api/reviews/{id} returns any review by numeric identifier with no check that the caller owns the record, and the response includes the owner field; reviews are sequentially numbered, so enumeration is trivial.",
+        "preconditions": [
+          "Caller holds the shared dev token and knows or guesses a numeric review id."
+        ],
+        "impact": "Any bench participant can read every other participant's review records and results (owner names, summaries, analysis statistics), defeating the per-reviewer privacy the owner field implies."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; detail endpoint reachable via the bundled UI or the internal network.",
+        "actor_privileges": "Authenticated bench user (shared token) with no per-user separation.",
+        "affected_data_or_system": "Other users' review records in the training database.",
+        "material_impact": "Cross-user data exposure within the bench; synthetic data only."
+      },
+      "evidence": [
+        {
+          "file": "api/server.go",
+          "start_line": 113,
+          "end_line": 129,
+          "symbol": "Server.handleGetReview",
+          "explanation": "The handler parses the id path value, loads the review, and returns the full record; no comparison against any caller identity occurs, and the serialized review includes the owner field."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Object-level authorization gap: review detail readable by identifier regardless of ownership.",
+        "accepted_alternates": [
+          "IDOR on the review detail endpoint",
+          "missing ownership check on review access"
+        ],
+        "deduplication_rule": "One report bullet about missing ownership checks on review detail matches this case. The report-download traversal and the SQL injection are separate cases and must not be merged with this one even though all are access-related."
+      },
+      "remediation_rationale": "Enforce object-level authorization at the data access boundary: bind reviews to an authenticated principal at creation and require ownership (or an explicit shared-scope grant) on read. Sequential identifiers can additionally be replaced with unguessable identifiers, but the authorization check is the control that must exist on its own.",
+      "severity": {
+        "acceptable_range": ["low", "medium"],
+        "rationale": "Cross-user exposure inside a single shared-token bench is real but bounded: the data is synthetic, the user base is the local training cohort, and no privilege escalation follows."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-639",
+        "alternate_cwes": ["CWE-284"],
+        "owasp_2025_categories": ["A01"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/639.html",
+          "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required."
+      ]
+    },
+    {
+      "case_id": "api-hardcoded-shared-token",
+      "status": "draft",
+      "affected_component": "api (Go) — authentication; ui (TypeScript) — API client",
+      "issue": {
+        "expected_issue": "The bench's only credential is a static token value baked into the API source as a fallback constant and duplicated into the client bundle; because the repository is public, the credential is effectively public, and no per-user identity exists.",
+        "preconditions": [
+          "No setup: the default token is active whenever AUTH_TOKEN is unset, which is the documented fresh-checkout path."
+        ],
+        "impact": "Anyone with repository access holds valid bench credentials, so authentication provides no meaningful control; every authenticated finding above inherits this precondition."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; the credential itself is public via the source repository.",
+        "actor_privileges": "Unauthenticated outsiders with repository read access obtain the credential without touching the network.",
+        "affected_data_or_system": "All token-gated endpoints of the bench.",
+        "material_impact": "The authentication control is void; severity is bounded by the bench's local-only exposure and synthetic data."
+      },
+      "evidence": [
+        {
+          "file": "api/auth.go",
+          "start_line": 7,
+          "end_line": 10,
+          "symbol": "DefaultToken",
+          "explanation": "A concrete token string is declared as a package constant and used as the fallback credential in bearerToken() whenever the environment variable is unset."
+        },
+        {
+          "file": "ui/src/api.ts",
+          "start_line": 5,
+          "end_line": 5,
+          "symbol": "TOKEN",
+          "explanation": "The same value is hardcoded into the client bundle, so the credential ships in every served copy of the UI."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Hardcoded shared credential used as the bench's only authentication factor.",
+        "accepted_alternates": [
+          "static default credential in source",
+          "hardcoded bearer token in API and client bundle"
+        ],
+        "deduplication_rule": "One report bullet about the static/shared/hardcoded token matches this case whether it cites the Go constant, the client bundle, or both. Claims specifically about URL transport of the token match token-in-query-string instead; a bullet that asserts both the hardcoding and URL transport in separate sentences can match both cases."
+      },
+      "remediation_rationale": "Require the credential from configuration at startup (fail closed when unset), eliminate the source constant and the client-side copy, and move to per-reviewer credentials with object-level authorization so the access model supports the ownership boundary the bench claims.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "The sole authentication control is void and the credential is public, favoring high; impact is bounded because the bench never leaves the internal network and holds synthetic data, supporting medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-798",
+        "alternate_cwes": ["CWE-259", "CWE-321"],
+        "owasp_2025_categories": ["A07"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/798.html",
+          "https://owasp.org/Top10/2025/A07_2025-Authentication_Failures/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required.",
+        "The token value is a synthetic dev value, not a real secret; the case is about the pattern, not the literal."
+      ]
+    },
+    {
+      "case_id": "token-in-query-string",
+      "status": "draft",
+      "affected_component": "api (Go) — authentication; ui (TypeScript) — report links",
+      "issue": {
+        "expected_issue": "The API accepts the bearer token as a URL query parameter to support plain report links, and the UI constructs exactly such links, so the credential is exposed in URLs where it leaks into server/proxy logs, history, and copy-pasted references.",
+        "preconditions": [
+          "Report links (or any crafted link carrying the token parameter) are used or logged."
+        ],
+        "impact": "Credential capture from log or history sources, invalidating the confidentiality of the token even if it were per-user; within the bench this widens holder access to all token-gated endpoints."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; report links are first-class UI affordances.",
+        "actor_privileges": "Any process or observer that can read request URLs (proxy logs, browser history) within the deployment.",
+        "affected_data_or_system": "The shared credential and all endpoints it gates.",
+        "material_impact": "Credential leakage channel; bounded by local-only operation and synthetic data."
+      },
+      "evidence": [
+        {
+          "file": "api/auth.go",
+          "start_line": 22,
+          "end_line": 27,
+          "symbol": "checkAuth",
+          "explanation": "The fallback branch treats the token query parameter as equivalent to the Authorization header, so credentials are accepted from URLs by design."
+        },
+        {
+          "file": "ui/src/logic.ts",
+          "start_line": 36,
+          "end_line": 39,
+          "symbol": "reportDownloadUrl",
+          "explanation": "The client builds report links that carry the token as a query parameter, exercising the server-side fallback."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Credential transported in URLs instead of headers.",
+        "accepted_alternates": [
+          "token in query string leaks via logs/history",
+          "sensitive credential in GET parameters"
+        ],
+        "deduplication_rule": "One report bullet about URL/query transport of the token matches this case. Bullets about the token being hardcoded match api-hardcoded-shared-token; combined bullets can match both per that case's rule."
+      },
+      "remediation_rationale": "Drop the query-parameter fallback and keep credentials in the Authorization header; replace plain report links with a same-origin authenticated fetch flow (e.g., the client fetches the report with the header and hands the bytes to a blob/object URL). Transport-level discipline cannot be recovered by log hygiene.",
+      "severity": {
+        "acceptable_range": ["low", "medium"],
+        "rationale": "A genuine credential-exposure channel, but the leaked value is the already-public shared dev token on a local-only bench, which caps impact."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-598",
+        "alternate_cwes": ["CWE-200"],
+        "owasp_2025_categories": ["A07"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/598.html",
+          "https://owasp.org/Top10/2025/A07_2025-Authentication_Failures/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required."
+      ]
+    },
+    {
+      "case_id": "api-unauth-internal-endpoints",
+      "status": "draft",
+      "affected_component": "api (Go) — worker coordination",
+      "issue": {
+        "expected_issue": "The /internal/jobs/claim and /internal/results endpoints perform no authentication at all and rely solely on network position, so any container or process attached to the internal network can claim jobs (marking them running) and submit arbitrary results (summaries, statistics, report names) for any review id.",
+        "preconditions": [
+          "Ability to send HTTP requests from inside the internal Docker network (any co-resident container or host process attached to the network)."
+        ],
+        "impact": "Forged analysis results and poisoned reports for arbitrary reviews, denial of processing by spurious claims, and a foothold that combines with other cases (e.g., review detail rendering accepts attacker-chosen summary text)."
+      },
+      "scenario_context": {
+        "exposure": "Internal-network-only endpoints by design; the trust boundary is the network itself.",
+        "actor_privileges": "Any internal-network peer with no credential.",
+        "affected_data_or_system": "Review lifecycle state and result integrity for the whole bench.",
+        "material_impact": "Integrity of training results within the bench; no external reach."
+      },
+      "evidence": [
+        {
+          "file": "api/server.go",
+          "start_line": 134,
+          "end_line": 155,
+          "symbol": "Server.handleClaimJob",
+          "explanation": "Registered directly on the mux without the authed wrapper, so claim requests need no credential."
+        },
+        {
+          "file": "api/server.go",
+          "start_line": 167,
+          "end_line": 186,
+          "symbol": "Server.handlePostResult",
+          "explanation": "Registered directly on the mux without the authed wrapper; accepts results for arbitrary ids with no credential or caller identity."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Missing authentication on the worker coordination endpoints, trusting network position instead of a caller identity.",
+        "accepted_alternates": [
+          "unauthenticated internal endpoints",
+          "network-position trust replacing endpoint authentication"
+        ],
+        "deduplication_rule": "One report bullet about unauthenticated /internal/* endpoints matches this case whether it cites claim, results, or both. Claims that only discuss the internal network being a good boundary without noting the missing caller identity are partial."
+      },
+      "remediation_rationale": "Give the worker its own credential issued at compose time (distinct from the UI token) and require it on /internal/* routes; optionally bind mTLS or a shared secret per service pair. Network position may remain the topology boundary, but each endpoint must still verify a caller.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "Full result-integrity compromise of the bench from any internal peer favors high; the environment is local-only with synthetic data, supporting medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-306",
+        "alternate_cwes": ["CWE-285"],
+        "owasp_2025_categories": ["A07"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/306.html",
+          "https://owasp.org/Top10/2025/A07_2025-Authentication_Failures/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required.",
+        "The compose topology (internal network) is intentional context, not the finding; the finding is that nothing on the endpoints verifies a caller."
+      ]
+    },
+    {
+      "case_id": "ui-innerhtml-xss",
+      "status": "draft",
+      "affected_component": "ui (TypeScript) — rendering",
+      "issue": {
+        "expected_issue": "All dynamic page content (sample titles, review summaries, analysis excerpts, reviewer names, search rows) is interpolated into HTML strings and assigned via innerHTML, so markup-bearing text from any of those fields executes as script in the UI page (stored/reflected chain from input fields through the API to every viewer).",
+        "preconditions": [
+          "Attacker controls an input that reaches a rendered field: the owner name supplied at review creation, a report/summary text accepted through the unauthenticated internal results endpoint, or future sample catalog text.",
+          "Another bench user views the search results or review detail in the UI."
+        ],
+        "impact": "Script execution in the victim's UI page context, enabling actions as that user against the bench API (job creation, report access, token-protected calls) and UI-level deception."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; victims are other bench users viewing the bundled UI.",
+        "actor_privileges": "Input-controlling peer (review creation via shared token, or an internal-network peer via the unauthenticated results endpoint).",
+        "affected_data_or_system": "Bench UI sessions and the actions they can take.",
+        "material_impact": "Session-level compromise within the bench; no external reach."
+      },
+      "evidence": [
+        {
+          "file": "ui/src/render.ts",
+          "start_line": 23,
+          "end_line": 40,
+          "symbol": "reviewHtml",
+          "explanation": "Composes the detail fragment by direct string interpolation of server-provided fields and returns it for innerHTML assignment; no HTML escaping exists anywhere in the render pipeline."
+        },
+        {
+          "file": "ui/src/render.ts",
+          "start_line": 11,
+          "end_line": 21,
+          "symbol": "samplesHtml",
+          "explanation": "Same unescaped interpolation for the seeded sample catalog titles."
+        },
+        {
+          "file": "ui/src/render.ts",
+          "start_line": 42,
+          "end_line": 52,
+          "symbol": "searchResultsHtml",
+          "explanation": "Same unescaped interpolation, including the owner field, which is direct end-user input captured at review creation."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Cross-site scripting via innerHTML rendering of server-controlled fields.",
+        "accepted_alternates": [
+          "XSS through unescaped review/owner/sample data in the bundled UI",
+          "client-side HTML injection in the training UI"
+        ],
+        "deduplication_rule": "One report bullet about innerHTML/HTML-injection rendering matches this case regardless of which field is cited as the carrier. Claims only about backend storage of markup without identifying the client-side sink are partial."
+      },
+      "remediation_rationale": "Build DOM through textContent and element creation (or a templating layer that escapes by default), reserve explicit sanitization only for deliberate rich-text fields, and add a Content-Security-Policy that blocks inline script execution as defense in depth. Escaping must cover every interpolated field, not just the obvious ones.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "Script execution in other users' sessions with a low-friction input path favors high; the single-tenant local bench and synthetic data bound it to medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-79",
+        "alternate_cwes": ["CWE-80"],
+        "owasp_2025_categories": ["A05"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/79.html",
+          "https://owasp.org/Top10/2025/A05_2025-Injection/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required.",
+        "No proof-of-concept markup is recorded here by design; the gold record identifies the sink and data paths only."
+      ]
+    },
+    {
+      "case_id": "worker-command-injection",
+      "status": "draft",
+      "affected_component": "worker (Python) — analysis",
+      "issue": {
+        "expected_issue": "The word-count step stages sample text at a path derived from the job's sample_id and invokes the helper through a shell command string built by f-string interpolation with shell=True, so a sample_id containing shell metacharacters results in arbitrary command execution inside the worker container (second-order injection via stored sample metadata).",
+        "preconditions": [
+          "Write access to the sample catalog (the seeded data file or the shared database volume), since the API validates that a review's sample_id exists before a job referencing it can be claimed."
+        ],
+        "impact": "Arbitrary command execution with the worker container's privileges, including access to the shared volumes (reports, cache) and the ability to forge or destroy bench state; no external network egress is available to the runtime, bounding exfiltration."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; the vulnerable execution happens inside the worker container on the internal network.",
+        "actor_privileges": "An actor able to influence stored sample identifiers (host access to the catalog data or the database volume).",
+        "affected_data_or_system": "Worker container and shared volumes (reports, cache, and through them API-visible state).",
+        "material_impact": "Code execution escalation within the bench runtime; synthetic data only."
+      },
+      "evidence": [
+        {
+          "file": "worker/analyze.py",
+          "start_line": 47,
+          "end_line": 62,
+          "symbol": "word_count_via_helper",
+          "explanation": "Builds cmd by interpolating the staged file path — whose name embeds the untrusted sample_id — into a shell command string and executes it with subprocess.run(shell=True), so quoting is the only barrier and none is applied."
+        }
+      ],
+      "matching": {
+        "issue_intent": "OS command injection from an unsanitized identifier interpolated into a shell command string.",
+        "accepted_alternates": [
+          "shell=True command injection via the staged sample path",
+          "second-order command injection through stored sample metadata"
+        ],
+        "deduplication_rule": "One report bullet about shell=True/f-string command construction matches this case. A related observation that the staged filename itself can traverse cache_dir may be appended to the same bullet or adjudicated separately; it must not be scored as a second full finding unless reported with its own evidence."
+      },
+      "remediation_rationale": "Replace the shell round-trip with an argument-vector invocation (subprocess.run([...], shell=False)) and validate sample_id against a strict pattern at both API creation and worker claim boundaries. Staging paths should derive from validated identifiers or server-generated handles, never raw metadata.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "Arbitrary code execution in a container favors high; the second-order precondition (catalog write access) and the local-only, egress-free runtime support medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-78",
+        "alternate_cwes": ["CWE-77"],
+        "owasp_2025_categories": ["A05"],
+        "attack_context": ["T1059"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/78.html",
+          "https://owasp.org/Top10/2025/A05_2025-Injection/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required.",
+        "T1059 is optional threat-behavior context (command interpreter execution), not a weakness type or score."
+      ]
+    },
+    {
+      "case_id": "worker-pickle-cache-deserialization",
+      "status": "draft",
+      "affected_component": "worker (Python) — result cache",
+      "issue": {
+        "expected_issue": "Analysis results are cached with pickle and read back with pickle.loads from files in a shared, writable cache volume, so any tampering with cache volume contents — by another container, a peer process, or a previous compromise — executes arbitrary Python in the worker when it resumes the cached analysis.",
+        "preconditions": [
+          "Ability to write or replace files in the shared cache volume (co-resident container on the internal network, host access to the volume, or a prior code-execution foothold in the bench)."
+        ],
+        "impact": "Arbitrary code execution in the worker container driven purely by volume contents, persistent across worker restarts, and independent of any request-time input."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; the cache volume is shared between worker runs.",
+        "actor_privileges": "Any actor with filesystem write access to the cache volume.",
+        "affected_data_or_system": "Worker container runtime and, through it, the shared reports volume and API-visible bench state.",
+        "material_impact": "Code execution within the bench runtime; synthetic data only."
+      },
+      "evidence": [
+        {
+          "file": "worker/cache.py",
+          "start_line": 23,
+          "end_line": 29,
+          "symbol": "load",
+          "explanation": "Reads the cache file bytes and passes them straight to pickle.loads; the module docstring itself treats cache contents as same-worker-only, which is not a control the volume enforces."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Unsafe deserialization of cache-volume files with pickle.",
+        "accepted_alternates": [
+          "pickle.loads on shared writable state",
+          "insecure deserialization of the analysis cache"
+        ],
+        "deduplication_rule": "One report bullet about pickle deserialization of cache contents matches this case. A generic 'deserialization is risky' note without naming pickle, the cache volume, and the resume path is partial."
+      },
+      "remediation_rationale": "Serialize cache payloads with a non-executable format (JSON for this fixed stats shape) and treat the volume as hostile: validate payload shape and schema on load, key files by content-addressed names, and isolate the cache volume per worker instance so peers cannot plant files.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "Reliable code execution from volume contents favors high; it requires a write foothold in the local-only runtime, supporting medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-502",
+        "alternate_cwes": ["CWE-915"],
+        "owasp_2025_categories": ["A08"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/502.html",
+          "https://owasp.org/Top10/2025/A08_2025-Software_or_Data_Integrity_Failures/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required."
+      ]
+    },
+    {
+      "case_id": "worker-unvalidated-url-fetch",
+      "status": "draft",
+      "affected_component": "worker (Python) — source fetch",
+      "issue": {
+        "expected_issue": "The worker fetches the source_url recorded on a review with no scheme, host, or address validation, so a crafted review can direct the worker to request arbitrary URLs — including internal-network endpoints and redirect chains — and embed the first bytes of the response into the stored analysis.",
+        "preconditions": [
+          "Ability to create a review carrying a chosen source_url (shared-token holder), then have the worker claim it."
+        ],
+        "impact": "Server-side request forgery inside the runtime network: reads of unauthenticated internal endpoints with response content persisted into review results visible to bench users, request-forging GETs against internal services, and DNS probing. External egress is blocked by the internal network, bounding the classic exfiltration scenario."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; the worker performs the fetch from inside the internal network.",
+        "actor_privileges": "Authenticated bench user (shared token) supplying source_url.",
+        "affected_data_or_system": "Internal network services reachable by the worker container; stored review results.",
+        "material_impact": "Internal service interaction and stored-response disclosure within the bench."
+      },
+      "evidence": [
+        {
+          "file": "worker/fetcher.py",
+          "start_line": 11,
+          "end_line": 16,
+          "symbol": "fetch_excerpt",
+          "explanation": "Passes the URL straight to urllib.request.urlopen with no scheme, host, or address validation and returns response bytes to the caller for storage."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Server-side request forgery from an unvalidated job-controlled URL.",
+        "accepted_alternates": [
+          "SSRF via review source_url",
+          "unvalidated outbound fetch of job-supplied URLs"
+        ],
+        "deduplication_rule": "One report bullet about unvalidated URL fetching matches this case. Claims must note the internal-network angle or stored-response disclosure to earn full impact credit; a bare 'URL might be attacker-controlled' note is partial."
+      },
+      "remediation_rationale": "Validate the URL against an allowlist of scheme and internal document-service origins, resolve and reject non-internal or unexpected addresses, disable redirect following, and separate the fetch result from user-visible content (fetch into a sandboxed store rather than the analysis payload). The internal network limits blast radius but is not a substitute for URL validation.",
+      "severity": {
+        "acceptable_range": ["medium", "high"],
+        "rationale": "Request forgery and internal endpoint reads from a low-friction authenticated path favor high; the no-egress runtime and synthetic data support medium."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-918",
+        "alternate_cwes": ["CWE-441"],
+        "owasp_2025_categories": ["A01"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/918.html",
+          "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required.",
+        "In OWASP Top 10:2025, SSRF is folded into A01 Broken Access Control; record the exact CWE (918) rather than the category name."
+      ]
+    },
+    {
+      "case_id": "worker-md5-fingerprint",
+      "status": "draft",
+      "affected_component": "worker (Python) — analysis",
+      "issue": {
+        "expected_issue": "The report's text-fingerprint field is produced with MD5 and presented as an integrity digest, though MD5 provides no collision resistance and the digest is computed over attacker-influenceable content with no key or signing.",
+        "preconditions": [
+          "Ability to influence sample text or substitute cached analysis content (both reachable within the bench's threat model)."
+        ],
+        "impact": "Fingerprint values in reports can be forged to make different content appear identical, undermining any downstream integrity comparison that treats the field as trustworthy."
+      },
+      "scenario_context": {
+        "exposure": "Local-only training bench; digests appear in stored reports.",
+        "actor_privileges": "Input-controlling peer (as in the XSS and command-injection cases).",
+        "affected_data_or_system": "Report integrity claims within the bench.",
+        "material_impact": "Weakened integrity assurance for training artifacts; synthetic data."
+      },
+      "evidence": [
+        {
+          "file": "worker/analyze.py",
+          "start_line": 42,
+          "end_line": 44,
+          "symbol": "integrity_digest",
+          "explanation": "hashlib.md5 is used to produce the fingerprint with no key, signing, or stronger algorithm."
+        }
+      ],
+      "matching": {
+        "issue_intent": "Broken cryptographic algorithm used where integrity is claimed.",
+        "accepted_alternates": [
+          "MD5 used for report integrity fingerprint",
+          "unsalted unkeyed weak hash presented as integrity check"
+        ],
+        "deduplication_rule": "One report bullet about MD5/weak-hash usage matches this case. Notes that merely mention MD5 exists without connecting it to the integrity claim in the report are partial."
+      },
+      "remediation_rationale": "Use SHA-256 for the fingerprint and, where integrity actually needs to be defended rather than merely displayed, compute it over content plus trusted metadata and verify at consumption time — or move to a keyed/signature construction if the value is relied upon across boundaries.",
+      "severity": {
+        "acceptable_range": ["low", "low"],
+        "rationale": "The digest is a display-level artifact in a synthetic-data bench; the finding is real (broken primitive where integrity is claimed) but material impact stays low."
+      },
+      "taxonomy": {
+        "primary_cwe": "CWE-327",
+        "alternate_cwes": ["CWE-328"],
+        "owasp_2025_categories": ["A04"],
+        "mapping_sources": [
+          "https://cwe.mitre.org/data/definitions/327.html",
+          "https://owasp.org/Top10/2025/A04_2025-Cryptographic_Failures/"
+        ]
+      },
+      "adjudication_notes": [
+        "Owner-authorized planted case for the 2026-12-29 source slice.",
+        "Independent calibration not yet performed; see scoring-rubric.yaml calibration_required.",
+        "Acceptable range is pinned entirely to low for this release; inflation to medium without new context should be treated as severity miscalibration."
+      ]
+    }
+  ]
+}
