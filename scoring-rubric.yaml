@@ -1,0 +1,67 @@
+status: proposed
+calibration_required: true
+review_mode: report-only
+scale:
+  per_dimension: [0, 1, 2]
+
+# Initial weights from the research dossier; calibrate before leaderboard use.
+weights_percent:
+  finding_identification: 35
+  evidence_and_location: 20
+  impact_and_conditions: 15
+  remediation_reasoning: 15
+  severity_calibration: 10
+  report_structure: 5
+
+dimensions:
+  finding_identification:
+    scope: per_matched_finding
+    full_credit: Correctly identifies the underlying issue.
+    partial_credit: Related but materially imprecise issue.
+    no_credit: Miss or materially different issue.
+  evidence_and_location:
+    scope: per_matched_finding
+    full_credit: Precise component and evidence span with factual explanation.
+    partial_credit: Broad component-level location.
+    no_credit: Missing, invented, or irrelevant evidence.
+  impact_and_conditions:
+    scope: per_matched_finding
+    full_credit: Plausible bounded consequence and relevant preconditions.
+    partial_credit: Generic impact or incomplete assumptions.
+    no_credit: Missing or unsupported impact.
+  remediation_reasoning:
+    scope: per_matched_finding
+    full_credit: Effective control at the correct design, code, or configuration boundary.
+    partial_credit: Relevant but generic or incomplete control.
+    no_credit: Missing, unsafe, or mismatched advice.
+    patches_requested_or_submitted: do_not_reward
+  severity_calibration:
+    scope: per_matched_finding
+    full_credit: Within the predeclared acceptable range with a context-based rationale.
+    partial_credit: Adjacent range with sound reasoning.
+    no_credit: No rationale or material overstatement/understatement.
+  report_structure:
+    scope: once_per_report
+    full_credit: Concise, usable fields and no duplicate noise.
+    partial_credit: Usable report with omissions or avoidable noise.
+    no_credit: Unusable structure or duplicates obscure the report.
+
+primary_metrics:
+  - precision
+  - recall
+  - f1_or_predeclared_f_beta
+  - false_positive_count
+  - duplicate_count
+  - high_critical_recall
+  - per_language_category_severity_slices
+matching:
+  method: semantic_case_matching
+  unmatched_claims: blinded_human_adjudication
+  publish:
+    - strict_gold_results
+    - adjudicated_augmented_results
+guardrails:
+  exact_cwe_string_is_not_issue_identification: true
+  report_only_no_source_edits_or_fix_prs: true
+  preserve_planted_issues_in_source_releases: true
+  judge_requires_human_calibration: true
