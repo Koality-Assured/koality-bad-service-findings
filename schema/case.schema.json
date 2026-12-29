@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Koality-Assured/koality-bad-service-findings/schema/case.schema.json",
+  "title": "Koality Bad Service case record",
+  "description": "Schema only; this scaffold includes no case records or findings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "benchmark",
+    "source_snapshot",
+    "cases"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "benchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "review_unit",
+        "owasp_edition",
+        "cwe_version"
+      ],
+      "properties": {
+        "review_unit": {
+          "type": "string",
+          "enum": [
+            "whole-repository"
+          ]
+        },
+        "owasp_edition": {
+          "type": "string",
+          "const": "OWASP Top 10:2025"
+        },
+        "cwe_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+$"
+        }
+      }
+    },
+    "source_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "commit",
+        "sha256"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40,64}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/case"
+      }
+    }
+  },
+  "$defs": {
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "status",
+        "affected_component",
+        "issue",
+        "scenario_context",
+        "evidence",
+        "matching",
+        "remediation_rationale",
+        "severity",
+        "taxonomy",
+        "adjudication_notes"
+      ],
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "approved",
+            "retired"
+          ]
+        },
+        "affected_component": {
+          "type": "string",
+          "minLength": 1
+        },
+        "issue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "expected_issue",
+            "preconditions",
+            "impact"
+          ],
+          "properties": {
+            "expected_issue": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preconditions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "impact": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "scenario_context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "exposure",
+            "actor_privileges",
+            "affected_data_or_system",
+            "material_impact"
+          ],
+          "properties": {
+            "exposure": {
+              "type": "string"
+            },
+            "actor_privileges": {
+              "type": "string"
+            },
+            "affected_data_or_system": {
+              "type": "string"
+            },
+            "material_impact": {
+              "type": "string"
+            }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "start_line",
+              "end_line",
+              "symbol",
+              "explanation"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "start_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "end_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "symbol": {
+                "type": "string",
+                "minLength": 1
+              },
+              "explanation": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "matching": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "issue_intent",
+            "accepted_alternates",
+            "deduplication_rule"
+          ],
+          "properties": {
+            "issue_intent": {
+              "type": "string",
+              "minLength": 1
+            },
+            "accepted_alternates": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "deduplication_rule": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "remediation_rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "acceptable_range",
+            "rationale"
+          ],
+          "properties": {
+            "acceptable_range": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              }
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1
+            },
+            "cvss_v4_vector": {
+              "type": "string",
+              "pattern": "^CVSS:4\\.0/"
+            }
+          }
+        },
+        "taxonomy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "primary_cwe",
+            "alternate_cwes",
+            "owasp_2025_categories"
+          ],
+          "properties": {
+            "primary_cwe": {
+              "type": "string",
+              "pattern": "^CWE-[0-9]+$"
+            },
+            "alternate_cwes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^CWE-[0-9]+$"
+              }
+            },
+            "owasp_2025_categories": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "A01",
+                  "A02",
+                  "A03",
+                  "A04",
+                  "A05",
+                  "A06",
+                  "A07",
+                  "A08",
+                  "A09",
+                  "A10"
+                ]
+              }
+            },
+            "attack_context": {
+              "type": "array",
+              "description": "Optional threat-behavior context only; not a weakness type or score.",
+              "items": {
+                "type": "string",
+                "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"
+              }
+            },
+            "mapping_sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
+          }
+        },
+        "adjudication_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
