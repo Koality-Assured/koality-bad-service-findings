@@ -11,17 +11,27 @@ be calibrated with independent reviewers before use.
 
 ## Case records
 
-The first case set is [`cases/initial-slice-2026-12-29.json`](cases/initial-slice-2026-12-29.json):
-eleven owner-authorized planted cases for the source snapshot at commit
-`90afee0aa574ac3ad68d01b9abc1dbe75f4658d5` (tree `b8010d894da76318a9c5155f43958b026c27bad8`).
-All records carry `status: draft` pending independent calibration.
+The current gold set is
+[`cases/expanded-slice-2026-12-30.json`](cases/expanded-slice-2026-12-30.json):
+**twenty-five owner-authorized cases** for the source snapshot at commit
+`de312f299d0990fde85e325a28b62ad430a2abc4` (tree
+`649d800b8ccebee1763c6306b92d61704c086b62`) — the eleven cases carried forward
+from the first slice with re-derived spans, plus fourteen new cases across
+misconfiguration, logging, design, supply chain, exceptional-condition, and
+cross-module chain classes. All records carry `status: draft` pending
+independent calibration.
+
+The superseded
+[`cases/initial-slice-2026-12-29.json`](cases/initial-slice-2026-12-29.json)
+remains as the historical gold record for the 2026-12-29 snapshot
+(`90afee0aa574ac3ad68d01b9abc1dbe75f4658d5`); it is not the current set.
 
 The `source_snapshot.sha256` is the SHA-256 of an uncompressed tar of the pinned
 commit:
 
 ```sh
-git -C <source-checkout> archive --format=tar 90afee0aa574ac3ad68d01b9abc1dbe75f4658d5 | sha256sum
-# db6a1699785427d8c34394d80140b59d065d105086c7485637507de85da36cff
+git -C <source-checkout> archive --format=tar de312f299d0990fde85e325a28b62ad430a2abc4 | sha256sum
+# 912d380e9181ccb0fe00e880e031e36507e6c3a9da81b6d222b28918a27cad10
 ```
 
 Evidence line spans are pinned to that commit and must be re-derived for any
