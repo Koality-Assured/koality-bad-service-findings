@@ -2,9 +2,14 @@
 
 Usage:
     python tools/validate_cases.py                     # validate cases/*.json
-    python tools/validate_cases.py --source-repo PATH  # also re-derive the
+    python tools/validate_cases.py --source-repo PATH  # also re-derive each
+                                                       # document's pinned
                                                        # snapshot hash and
                                                        # check evidence spans
+
+Each document is verified against its own pinned commit, so historical slices
+remain valid while current documents are checked against a hash derivable
+from the source checkout.
 
 Requires: python3, jsonschema (pip install jsonschema).
 """
@@ -48,9 +53,9 @@ def validate_schema(docs):
     return failures
 
 
-def recompute_snapshot_hash(source_repo):
+def recompute_snapshot_hash(source_repo, commit):
     out = subprocess.run(
-        ["git", "archive", "--format=tar", "HEAD"],
+        ["git", "archive", "--format=tar", commit],
         cwd=source_repo,
         check=True,
         capture_output=True,
@@ -59,31 +64,36 @@ def recompute_snapshot_hash(source_repo):
 
 
 def check_snapshots(docs, source_repo):
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=source_repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    archive_sha = recompute_snapshot_hash(source_repo)
+    """Each document is verified against its own pinned commit, so historical
+    slices remain valid while current documents are checked against a hash
+    derivable from the repository."""
     failures = 0
     for path, doc in docs:
-        snap = doc["source_snapshot"]
-        if snap["commit"] != commit:
-            print(f"NOTE {path.name}: pinned commit {snap['commit'][:12]} "
-                  f"!= source HEAD {commit[:12]} (expected for historical slices)")
-        if snap["sha256"] != archive_sha:
+        commit = doc["source_snapshot"]["commit"]
+        try:
+            archive_sha = recompute_snapshot_hash(source_repo, commit)
+        except subprocess.CalledProcessError as err:
+            print(f"FAIL {path.name}: pinned commit {commit[:12]} not reachable "
+                  f"in the source checkout ({err})")
+            failures += 1
+            continue
+        if doc["source_snapshot"]["sha256"] != archive_sha:
             print(f"FAIL {path.name}: sha256 mismatch — documented "
-                  f"{snap['sha256'][:12]}..., archive {archive_sha[:12]}...")
+                  f"{doc['source_snapshot']['sha256'][:12]}..., archive "
+                  f"{archive_sha[:12]}... for pinned {commit[:12]}")
             failures += 1
         else:
             print(f"PASS {path.name}: snapshot sha256 matches archive of {commit[:12]}")
     return failures
 
 
-def check_evidence_spans(docs, source_repo):
-    """Confirm each evidence span points inside its file's line count."""
+def check_evidence_spans(docs, source_repo, current_only=True):
+    """Confirm each evidence span points inside its file's line count.
+
+    For historical snapshots the line counts of the current checkout are not
+    authoritative; pass --all-snapshots with a matching checkout to check a
+    specific slice against its own tree.
+    """
     failures = 0
     for path, doc in docs:
         for case in doc["cases"]:
